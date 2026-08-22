@@ -29,7 +29,8 @@ class RoutingFailure(SQLModel, table=True):
 
     # request context, captured at routing time in main.py
     prompt: str
-    prompt_hash: str
+    escalated: bool | None = Field(default=None, nullable=True)
+    prompt_hash:str
     token_count: int
     context_provided: bool
     context_window: int
