@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from typing import Literal
 import time
 import uvicorn
-from llm_cost_optimizer.database import SessionDep, create_db_and_tables
+from llm_cost_optimizer.database import SessionDep
 from llm_cost_optimizer.models import RequestEvent
 from llm_cost_optimizer.types.types import RoutingContext
 from llm_cost_optimizer.verification import verify
@@ -21,8 +21,6 @@ from fastapi.responses import StreamingResponse
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    
-    await create_db_and_tables()
     global redis
     global async_client
     async_client = httpx.AsyncClient()
