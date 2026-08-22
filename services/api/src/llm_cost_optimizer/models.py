@@ -1,4 +1,4 @@
-from sqlmodel import Field, SQLModel, create_engine
+from sqlmodel import Field, SQLModel, create_engine, Relationship
 from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
@@ -59,3 +59,27 @@ class RoutingFailure(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc),
         sa_column=Column(DateTime(timezone=True), server_default=func.now())
     )
+    
+    
+class User(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    email: str
+    password_hash: str
+    name: str | None = Field(default=None, nullable=True)
+    api_keys: list["APIKey"] = Relationship(back_populates="user")
+    
+    
+class APIKey(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    api_key_hash: str
+    
+    user_id: int | None = Field(default=None, foreign_key="user.id")
+    user: User | None = Relationship(back_populates="apikey")
+    
+    created_at: datetime = Field(
+            default_factory=lambda: datetime.now(timezone.utc),
+            sa_column=Column(DateTime(timezone=True), server_default=func.now())
+    )
+    
+    
+    
