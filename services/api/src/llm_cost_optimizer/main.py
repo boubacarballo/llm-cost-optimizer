@@ -3,23 +3,30 @@ from llm_cost_optimizer.utils import TaskType, load_models_configs, breakdown_re
 import sys
 import requests
 import os
+from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from typing import Literal, Annotated
 import time
+from datetime import datetime, timedelta
 import uvicorn
-from llm_cost_optimizer.database import SessionDep, create_db_and_tables
+from llm_cost_optimizer.database import SessionDep
 from llm_cost_optimizer.models import RequestEvent, RoutingFailure, User, APIKey
 from llm_cost_optimizer.types.types import RoutingContext
 from llm_cost_optimizer.verification import verify
-from llm_cost_optimizer.auth import get_hashed_password, verify_password, create_access_token
+from llm_cost_optimizer.auth import get_hashed_password, verify_password, create_access_token, Token, decode_jwt
 from arq.connections import RedisSettings
 from sqlmodel import select
 from arq import create_pool
 import httpx
+from dotenv import load_dotenv
 from fastapi.responses import StreamingResponse
+from jwt.exceptions import InvalidTokenError
+
+# services/api/.env, explicit so it doesn't depend on cwd
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
@@ -30,20 +37,52 @@ class Users(BaseModel):
     email: str
     name: str | None = None
     
+class UserSignupData(BaseModel):
+    email: str
+    password: str
     
-def decode_token(token: str):
-    return Users(
-        email=token + "boubalkaly",
-        name="Boubacar"
-    )
-async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
-    user = decode_token(token)
+def get_user(session: SessionDep, username: str):
+    user = session.exec(select(User).where(User.email == username)).first()
     if not user:
-        raise HTTPException(
-            status_code=400,
-            detail="Not authenticated",
-        )
+        return None
     return user
+    
+# Not a real user's hash -- verified against on every "no such user" login so
+# that path costs the same as a real password check and can't be timed to
+# enumerate valid emails.
+_DUMMY_PASSWORD_HASH = get_hashed_password("dummy-password-for-timing-safety")
+
+def authenticate_user(session: SessionDep, username: str, password: str):
+    user = get_user(session, username)
+    if not user:
+        verify_password(password, _DUMMY_PASSWORD_HASH)
+        return False
+    if not verify_password(password, user.password_hash):
+        return False
+
+    return user
+
+async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)], session: SessionDep):
+    credentials_exception = HTTPException(
+        status_code=401,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = decode_jwt(token)
+        username = payload.get('sub')
+        if not username:
+            raise credentials_exception
+        user = get_user(session, username)
+        if not user:
+            raise credentials_exception
+        return Users(
+            email=user.email,
+            name=user.name
+        )
+    except InvalidTokenError:
+        raise credentials_exception
+        
     
 
 @asynccontextmanager
@@ -91,34 +130,49 @@ class ChatRequest(BaseModel):
     messages: list[Message]
     
 @app.post("/token")
-async def login(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep):
-    user_result = session.exec(select(User).where(User.email == form_data.username))
-    if not user_result:
+async def login(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep) -> Token:
+    user = authenticate_user(session, form_data.username, form_data.password)
+    if not user:
         raise HTTPException(
             status_code=400,
             detail="Incorrect username or password, please try again"
         )
-    user = user_result[0]
-    hashed_password = get_hashed_password(form_data.password)
-    if not verify_password(hashed_password, user.password_hash):
+    access_token_expires = timedelta(minutes=int(os.getenv("ACCESS_TOKEN_EXPIRES_MINUTES", "15")))
+    access_token = create_access_token(
+        data={"sub": user.email},
+        expires_delta=access_token_expires,
+    )
+    return Token(
+        access_token=access_token,
+        token_type="bearer"
+    )
+    
+@app.post("/signup")
+async def signup(user: UserSignupData, session: SessionDep):
+    existing_user = get_user(session, user.email)
+    if existing_user:
         raise HTTPException(
             status_code=400,
-            detail="Invalid username or password"
+            detail="User already exist, please login or use different email"
         )
-    return {
-        "access_token": user.email,
-        "token_type": "bearer"
-    }
+    new_user = User(
+        email=user.email,
+        password_hash=get_hashed_password(user.password)
+    )
+    session.add(new_user)
+    session.commit()
+    session.refresh(new_user)
+    return Users(email=new_user.email, name=new_user.name)
     
     
 @app.get("/users/me")
-async def read_users_me(current_user: Annotated[User, Depends(get_current_user)], session: SessionDep):
-    
+async def read_users_me(current_user: Annotated[Users, Depends(get_current_user)], session: SessionDep):
+
     return current_user
-    
+
 @app.post("/chat")
-async def chat(req: ChatRequest, session: SessionDep):
-    
+async def chat(req: ChatRequest, session: SessionDep, current_user: Annotated[Users, Depends(get_current_user)]):
+
     prompt_text = req.messages[-1].content
     # rough char/4 estimate, reused for both the classifier call and the routing context
     token_count = int(len(prompt_text) // 4)
@@ -167,8 +221,8 @@ async def chat(req: ChatRequest, session: SessionDep):
     )
     
     session.add(request_event)
-    await session.commit()
-    await session.refresh(request_event)
+    session.commit()
+    session.refresh(request_event)
 
     # everything the verification worker needs to make a routing failure interpretable
     routing_context = RoutingContext(

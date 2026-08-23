@@ -74,7 +74,7 @@ class APIKey(SQLModel, table=True):
     api_key_hash: str
     
     user_id: int | None = Field(default=None, foreign_key="user.id")
-    user: User | None = Relationship(back_populates="apikey")
+    user: User | None = Relationship(back_populates="api_keys")
     
     created_at: datetime = Field(
             default_factory=lambda: datetime.now(timezone.utc),

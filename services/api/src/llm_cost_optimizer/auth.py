@@ -2,10 +2,13 @@ from pwdlib import PasswordHash
 from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 import os
+from pathlib import Path
 import jwt
 from jwt.exceptions import InvalidTokenError
 from pydantic import BaseModel
-load_dotenv()
+
+# services/api/.env, explicit so it doesn't depend on cwd
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 class Token(BaseModel):
     access_token: str
@@ -14,8 +17,8 @@ class Token(BaseModel):
     
 def create_access_token(data: dict, expires_delta: timedelta | None = None):
     to_encode = data.copy()
-    if expires_data:
-        expire = datetime.now(timezone.utc) + expire_delta
+    if expires_delta:
+        expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=15)
         
@@ -24,6 +27,12 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
         to_encode,
         os.getenv("SECRET_KEY"),
         algorithm=os.getenv("ALGORITHM")
+    )
+def decode_jwt(token: str):
+    return jwt.decode(
+        token,
+        os.getenv("SECRET_KEY"),
+        algorithms=[os.getenv("ALGORITHM")]
     )
         
 

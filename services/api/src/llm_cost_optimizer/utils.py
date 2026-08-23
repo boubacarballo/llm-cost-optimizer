@@ -2,6 +2,7 @@ from enum import Enum
 import json
 import hashlib
 import os
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import yaml
@@ -9,7 +10,8 @@ from pydantic import BaseModel, Field
 from typing import Literal
 from dotenv import load_dotenv
 
-load_dotenv()
+# services/api/.env, explicit so it doesn't depend on cwd
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 # Model constants
 OPENAI_MODELS = (

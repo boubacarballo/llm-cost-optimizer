@@ -89,9 +89,9 @@ async def log_routing_failure(
             rounds=log_data.get("rounds", []) or [],
         )
 
-        async with SessionLocal() as session:
+        with SessionLocal() as session:
             session.add(routing_failure)
-            await session.commit()
+            session.commit()
 
         print(
             f"Logged routing failure: {routing_failure.initial_model} -> "

@@ -1,5 +1,4 @@
 import os
-import asyncio
 from pathlib import Path
 from logging.config import fileConfig
 
@@ -8,7 +7,6 @@ from llm_cost_optimizer.models import RequestEvent, RoutingFailure
 from sqlmodel import SQLModel
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 
@@ -69,8 +67,6 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
-    # Use async engine when an async DB driver is configured (eg. asyncpg).
-    url = config.get_main_option("sqlalchemy.url")
     naming_convention = {
             "ix": "ix_%(table_name)s_%(column_0_label)s",
             "uq": "uq_%(table_name)s_%(column_0_name)s",
@@ -79,48 +75,23 @@ def run_migrations_online() -> None:
             "pk": "pk_%(table_name)s"
     }
 
-    if url and url.startswith("postgresql+asyncpg"):
-        connectable = create_async_engine(
-            url,
-            poolclass=pool.NullPool,
+    connectable = engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+
+    with connectable.connect() as connection:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            compare_type=True,  # Detects column type changes
+            naming_convention=naming_convention,  # Add naming convention
+            render_as_batch=True  # Enable batch mode, crucial for SQLite
         )
 
-        def do_run_migrations(connection):
-            context.configure(
-                connection=connection,
-                target_metadata=target_metadata,
-                compare_type=True,
-                naming_convention=naming_convention,
-                render_as_batch=True,
-            )
-
-            with context.begin_transaction():
-                context.run_migrations()
-
-        async def run_async_migrations():
-            async with connectable.connect() as connection:
-                await connection.run_sync(do_run_migrations)
-            await connectable.dispose()
-
-        asyncio.run(run_async_migrations())
-    else:
-        connectable = engine_from_config(
-            config.get_section(config.config_ini_section, {}),
-            prefix="sqlalchemy.",
-            poolclass=pool.NullPool,
-        )
-
-        with connectable.connect() as connection:
-            context.configure(
-                connection=connection,
-                target_metadata=target_metadata,
-                compare_type=True,  # Detects column type changes
-                naming_convention=naming_convention,  # Add naming convention
-                render_as_batch=True  # Enable batch mode, crucial for SQLite
-            )
-
-            with context.begin_transaction():
-                context.run_migrations()
+        with context.begin_transaction():
+            context.run_migrations()
 
 
 if context.is_offline_mode():
