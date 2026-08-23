@@ -3,26 +3,52 @@ from llm_cost_optimizer.utils import TaskType, load_models_configs, breakdown_re
 import sys
 import requests
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
-from typing import Literal
+from typing import Literal, Annotated
 import time
 import uvicorn
 from llm_cost_optimizer.database import SessionDep, create_db_and_tables
-from llm_cost_optimizer.models import RequestEvent
+from llm_cost_optimizer.models import RequestEvent, RoutingFailure, User, APIKey
 from llm_cost_optimizer.types.types import RoutingContext
 from llm_cost_optimizer.verification import verify
+from llm_cost_optimizer.auth import get_hashed_password, verify_password, create_access_token
 from arq.connections import RedisSettings
+from sqlmodel import select
 from arq import create_pool
 import httpx
 from fastapi.responses import StreamingResponse
 
 
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+
+
+
+class Users(BaseModel):
+    email: str
+    name: str | None = None
+    
+    
+def decode_token(token: str):
+    return Users(
+        email=token + "boubalkaly",
+        name="Boubacar"
+    )
+async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
+    user = decode_token(token)
+    if not user:
+        raise HTTPException(
+            status_code=400,
+            detail="Not authenticated",
+        )
+    return user
+    
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     
-    await create_db_and_tables()
     global redis
     global async_client
     async_client = httpx.AsyncClient()
@@ -54,11 +80,41 @@ async def home():
     return {"message": "Hello world"}
 
 
+@app.get("/test")
+async def test(token: Annotated[str, Depends(oauth2_scheme)]):
+    return {"message": "test passed"}
+
 class Message(BaseModel):
     role: Literal["user", "assistant"]
     content: str
 class ChatRequest(BaseModel):
     messages: list[Message]
+    
+@app.post("/token")
+async def login(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep):
+    user_result = session.exec(select(User).where(User.email == form_data.username))
+    if not user_result:
+        raise HTTPException(
+            status_code=400,
+            detail="Incorrect username or password, please try again"
+        )
+    user = user_result[0]
+    hashed_password = get_hashed_password(form_data.password)
+    if not verify_password(hashed_password, user.password_hash):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid username or password"
+        )
+    return {
+        "access_token": user.email,
+        "token_type": "bearer"
+    }
+    
+    
+@app.get("/users/me")
+async def read_users_me(current_user: Annotated[User, Depends(get_current_user)], session: SessionDep):
+    
+    return current_user
     
 @app.post("/chat")
 async def chat(req: ChatRequest, session: SessionDep):
