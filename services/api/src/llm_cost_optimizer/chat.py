@@ -1,10 +1,13 @@
 import json
 from dotenv import load_dotenv
 import os
+from pathlib import Path
 from openai import AsyncOpenAI
 from anthropic import AsyncAnthropic
 from pydantic import BaseModel
-load_dotenv()
+
+# services/api/.env, explicit so it doesn't depend on cwd
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 import time
 import asyncio
 
