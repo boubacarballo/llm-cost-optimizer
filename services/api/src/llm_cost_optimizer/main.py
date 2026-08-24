@@ -1,10 +1,11 @@
 from llm_cost_optimizer.chat import Chat, Response
 from llm_cost_optimizer.utils import TaskType, load_models_configs, breakdown_results, get_candidate_models, select_model_and_provider, compute_request_cost, hash_text, get_model
-import sys
-import requests
 import os
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException
+from fastapi.responses import (
+    JSONResponse,
+)
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
@@ -16,7 +17,7 @@ from llm_cost_optimizer.database import SessionDep
 from llm_cost_optimizer.models import RequestEvent, RoutingFailure, User, APIKey
 from llm_cost_optimizer.types.types import RoutingContext
 from llm_cost_optimizer.verification import verify
-from llm_cost_optimizer.auth import get_hashed_password, verify_password, create_access_token, Token, decode_jwt
+from llm_cost_optimizer.auth import get_hashed_password, verify_password, create_access_token, Token, decode_jwt, generate_api_key
 from arq.connections import RedisSettings
 from sqlmodel import select
 from arq import create_pool
@@ -24,6 +25,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi.responses import StreamingResponse
 from jwt.exceptions import InvalidTokenError
+
 
 # services/api/.env, explicit so it doesn't depend on cwd
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -169,6 +171,26 @@ async def signup(user: UserSignupData, session: SessionDep):
 async def read_users_me(current_user: Annotated[Users, Depends(get_current_user)], session: SessionDep):
 
     return current_user
+
+@app.post("/api")
+async def generate_api_key_endpoint(
+    user: Annotated[Users, Depends(get_current_user)],
+    db: SessionDep
+):
+    user_info = get_user(
+        db,
+        user.email
+    )
+    api_key = await generate_api_key(user_info, db)
+
+    return JSONResponse(
+        content={"api-key": api_key},
+        status_code=201
+    )
+    
+    
+
+    
 
 @app.post("/chat")
 async def chat(req: ChatRequest, session: SessionDep, current_user: Annotated[Users, Depends(get_current_user)]):

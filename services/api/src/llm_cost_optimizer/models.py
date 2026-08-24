@@ -3,6 +3,7 @@ from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 from datetime import datetime, timezone
+import uuid
 
 class RequestEvent(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
@@ -70,11 +71,11 @@ class User(SQLModel, table=True):
     
     
 class APIKey(SQLModel, table=True):
-    id: int | None = Field(default=None, primary_key=True)
-    api_key_hash: str
-    
-    user_id: int | None = Field(default=None, foreign_key="user.id")
-    user: User | None = Relationship(back_populates="api_keys")
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    api_key_hash: str = Field(index=True)
+    user_id: int = Field(default=None, foreign_key="user.id", nullable=False)
+    user: User = Relationship(back_populates="api_keys")
+    active: bool = Field(default=True)
     
     created_at: datetime = Field(
             default_factory=lambda: datetime.now(timezone.utc),
