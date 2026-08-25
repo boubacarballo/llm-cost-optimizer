@@ -10,7 +10,16 @@ from llm_cost_optimizer.models import APIKey, User
 import secrets
 from sqlmodel import select
 from fastapi.exceptions import HTTPException
+from fastapi.security import (
+    APIKeyHeader,
+    APIKeyCookie
+)
+from fastapi import (
+    Security,
+)
 import hashlib
+
+api_key_scheme = APIKeyHeader(name='x-api-key')
 
 # services/api/.env, explicit so it doesn't depend on cwd
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -62,10 +71,10 @@ def hash_api_key(api_key):
     return hashlib.sha256(api_key.encode()).hexdigest()
 
 async def generate_api_key(user, db):
-    api_key, hash = generate_api_key_hashes()
+    api_key, api_key_hash = generate_api_key_hashes()
     new_api_key = APIKey(
         user_id=user.id,
-        api_key_hash=hash,
+        api_key_hash=api_key_hash,
     )
     
     db.add(new_api_key)
@@ -73,6 +82,8 @@ async def generate_api_key(user, db):
     db.refresh(new_api_key)
     
     return api_key
+
+
 
 
 

@@ -25,6 +25,9 @@ import httpx
 from dotenv import load_dotenv
 from fastapi.responses import StreamingResponse
 from jwt.exceptions import InvalidTokenError
+from llm_cost_optimizer.auth import (
+    api_key_scheme
+)
 
 
 # services/api/.env, explicit so it doesn't depend on cwd
@@ -193,7 +196,7 @@ async def generate_api_key_endpoint(
     
 
 @app.post("/chat")
-async def chat(req: ChatRequest, session: SessionDep, current_user: Annotated[Users, Depends(get_current_user)]):
+async def chat(req: ChatRequest, session: SessionDep, api_key: Annotated[str, Depends(api_key_scheme)]):
 
     prompt_text = req.messages[-1].content
     # rough char/4 estimate, reused for both the classifier call and the routing context
